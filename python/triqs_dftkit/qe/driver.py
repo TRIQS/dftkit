@@ -342,19 +342,23 @@ class Driver:
 
         fermi_weights, n_bands_per_k, Hk, bz_weights = None, None, None, None
         spin_to_data_index = [0,0]
+        SO = False
         if mpi.is_master_node():
             with HDFArchive(f"{self.seedname}.h5", "r") as ar:
                 fermi_weights = ar['dft_misc_input']['dft_fermi_weights']
                 n_bands_per_k = ar['dft_input']['n_orbitals']
                 Hk            = ar['dft_input']['hopping']
                 bz_weights    = ar['dft_input']['bz_weights']
-                spin_to_data_index = [0,1] if ar['dft_input']['SP'] else [0,0]
+                SO            = bool(ar['dft_input']['SO'])
+                # Spin-orbit case has one combined ud spinor channel, collinear spin polarised has distinct up/down channels, otherwise repeated 0 index.
+                spin_to_data_index = [0] if SO else ([0,1] if ar['dft_input']['SP'] else [0,0])
 
         fermi_weights = mpi.bcast(fermi_weights)
         n_bands_per_k = mpi.bcast(n_bands_per_k)
         Hk            = mpi.bcast(Hk)
         bz_weights    = mpi.bcast(bz_weights)
         spin_to_data_index = mpi.bcast(spin_to_data_index)
+        SO            = mpi.bcast(SO)
         mpi.barrier(poll_msec=100)
 
         density_matrix_dft = [ [ fermi_weights[ik,idx,:].astype(complex) for ik in range(n_k) ] for idx in spin_to_data_index]
@@ -372,9 +376,14 @@ class Driver:
         for ik in range(n_k):
             for inu in range(n_bands_per_k[ik,0]):
                 for imu in range(n_bands_per_k[ik,0]):
-                    valre = (N_k[ik][0][inu, imu].real + N_k[ik][1][inu, imu].real) /2.0
-                    valim = (N_k[ik][0][inu, imu].imag + N_k[ik][1][inu, imu].imag) /2.0
-                    delta_Nk[ik, inu, imu] = valre + 1j*valim
+                    if SO:
+                        valre = N_k[ik][0][inu, imu].real
+                        valre = N_k[ik][0][inu, imu].imag
+                        delta_Nk[ik, inu, imu] = valre + 1j*valim
+                    else:
+                        valre = (N_k[ik][0][inu, imu].real + N_k[ik][1][inu, imu].real) /2.0
+                        valim = (N_k[ik][0][inu, imu].imag + N_k[ik][1][inu, imu].imag) /2.0
+                        delta_Nk[ik, inu, imu] = valre + 1j*valim
 
         if mpi.is_master_node():
             subgrp = 'dft_update'
